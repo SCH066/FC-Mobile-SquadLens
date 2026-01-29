@@ -1,0 +1,753 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FC Mobile 戰情室 · Sprint 1 MVP</title>
+  <style>
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      /* 更貼近官方 FC Mobile 深色背景 */
+      background-color: #050b0f;
+      color: #e5e7eb;
+    }
+
+    #root {
+      min-height: 100vh;
+      display: flex;
+      align-items: stretch;
+      justify-content: center;
+    }
+
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      padding: 24px;
+      width: 100%;
+      max-width: 1120px;
+    }
+
+    .app-header {
+      display: flex;
+      flex-direction: row;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .app-title {
+      font-size: 1.5rem;
+      font-weight: 700;
+    }
+
+    .app-subtitle {
+      font-size: 0.9rem;
+      color: #9ca3af;
+    }
+
+    .controls-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+    }
+
+    .btn {
+      border: none;
+      border-radius: 999px;
+      padding: 8px 16px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background-color 0.15s ease, transform 0.05s ease, opacity 0.1s ease;
+    }
+
+    .btn-primary {
+      /* 官方螢光綠 CTA 風格 */
+      background: linear-gradient(to right, #22c55e, #16a34a);
+      color: #020617;
+    }
+
+    .btn-secondary {
+      background: #111827;
+      color: #e5e7eb;
+      border: 1px solid #1f2937;
+    }
+
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .layout-main {
+      display: grid;
+      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+      gap: 16px;
+    }
+
+    @media (max-width: 900px) {
+      .layout-main {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    .card {
+      background: radial-gradient(circle at top left, rgba(56, 189, 248, 0.14), transparent 55%),
+        radial-gradient(circle at bottom right, rgba(34, 197, 94, 0.16), transparent 55%),
+        #020617;
+      border-radius: 16px;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      padding: 16px 18px;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+
+    .card-title {
+      font-size: 0.95rem;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+
+    .badge-status {
+      font-size: 0.7rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid rgba(148, 163, 184, 0.6);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    .badge-status-idle,
+    .badge-status-ready {
+      color: #e5e7eb;
+    }
+
+    .badge-status-running {
+      color: #f97316;
+      border-color: rgba(249, 115, 22, 0.7);
+    }
+
+    .badge-status-done {
+      color: #22c55e;
+      border-color: rgba(34, 197, 94, 0.9);
+    }
+
+    .badge-status-error {
+      color: #f97316;
+      border-color: rgba(239, 68, 68, 0.7);
+    }
+
+    .pitch {
+      position: relative;
+      border-radius: 18px;
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      padding: 12px;
+      min-height: 260px;
+      background: radial-gradient(circle at top, rgba(52, 211, 153, 0.3), transparent 60%),
+        radial-gradient(circle at bottom, rgba(56, 189, 248, 0.2), transparent 60%),
+        radial-gradient(circle at center, rgba(15, 23, 42, 0.98), #020617);
+      overflow: hidden;
+    }
+
+    .pitch-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .pitch-circle {
+      border-radius: 999px;
+      border: 1px solid rgba(148, 163, 184, 0.6);
+      background: rgba(15, 23, 42, 0.8);
+      padding: 8px 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      min-height: 56px;
+    }
+
+    .pitch-circle-name {
+      font-size: 0.7rem;
+      color: #e5e7eb;
+    }
+
+    .pitch-circle-pos {
+      font-size: 0.65rem;
+      color: #9ca3af;
+    }
+
+    .pitch-circle-ovr {
+      font-size: 0.95rem;
+      font-weight: 700;
+      color: #facc15;
+    }
+
+    .metrics-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .metric-pill {
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 0.8rem;
+      background: rgba(15, 23, 42, 0.86);
+      border: 1px solid rgba(148, 163, 184, 0.6);
+    }
+
+    .metric-pill-label {
+      color: #9ca3af;
+      margin-right: 4px;
+    }
+
+    .metric-pill-value {
+      font-weight: 600;
+    }
+
+    .textarea {
+      width: 100%;
+      min-height: 140px;
+      border-radius: 12px;
+      padding: 8px 10px;
+      background: #020617;
+      color: #e5e7eb;
+      border: 1px solid #1f2937;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New',
+        monospace;
+      font-size: 0.8rem;
+      resize: vertical;
+    }
+
+    .helper-text {
+      font-size: 0.75rem;
+      color: #9ca3af;
+      margin-top: 6px;
+    }
+
+    .error-panel {
+      border-radius: 12px;
+      padding: 10px 12px;
+      background: rgba(127, 29, 29, 0.9);
+      color: #fee2e2;
+      border: 1px solid rgba(248, 113, 113, 0.9);
+      font-size: 0.8rem;
+    }
+
+    .error-title {
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+
+    .section-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .recommendation-item {
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 0.8rem;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .recommendation-tag-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 0.7rem;
+    }
+
+    .chip {
+      border-radius: 999px;
+      padding: 2px 8px;
+      border: 1px solid rgba(148, 163, 184, 0.6);
+    }
+
+    .chip-red {
+      border-color: rgba(248, 113, 113, 0.9);
+      color: #fecaca;
+    }
+
+    .chip-yellow {
+      border-color: rgba(234, 179, 8, 0.9);
+      color: #fef9c3;
+    }
+
+    .table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.78rem;
+    }
+
+    .table th,
+    .table td {
+      padding: 6px 8px;
+      border-bottom: 1px solid rgba(31, 41, 55, 0.9);
+    }
+
+    .table th {
+      text-align: left;
+      color: #9ca3af;
+      font-weight: 500;
+    }
+
+    .table td {
+      color: #e5e7eb;
+    }
+
+    .empty-state {
+      font-size: 0.78rem;
+      color: #9ca3af;
+    }
+
+    .loading-text {
+      font-size: 0.8rem;
+      color: #f97316;
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <!-- React & ReactDOM from CDN -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <script type="text/babel">
+    const { useState, useCallback, useMemo } = React;
+
+    // MOCK_ANALYSIS_RESULT（固定 Demo 資料）
+    const MOCK_ANALYSIS_RESULT = {
+      status: 'ok',
+      processed_count: 11,
+      matched_players: [
+        { name: 'Oliver Kahn', position: 'GK', ovr: 120, base_card_id: 'gk_kahn' },
+        { name: 'Roberto Carlos', position: 'LB', ovr: 120, base_card_id: 'lb_carlos' },
+        { name: 'Lilian Thuram', position: 'CB', ovr: 120, base_card_id: 'cb_Thuram' },
+        { name: 'Lúcio', position: 'CB', ovr: 120, base_card_id: 'cb_lucio' },
+        { name: 'Zambrotta', position: 'RB', ovr: 120, base_card_id: 'rb_zambrotta' },
+        { name: 'Declan Rice', position: 'CDM', ovr: 120, base_card_id: 'cdm_rice' },
+        { name: 'Veira', position: 'CM', ovr: 120, base_card_id: 'cm_vieira' },
+        { name: 'Gerrard', position: 'CM', ovr: 120, base_card_id: 'cm_gerrard' },
+        { name: 'Mbappe', position: 'LW', ovr: 118, base_card_id: 'lw_mbappe' },
+        { name: 'Ronaldo (R9)', position: 'ST', ovr: 120, base_card_id: 'st_r9' },
+        { name: 'Jairzinho', position: 'RW', ovr: 118, base_card_id: 'rw_jairzinho' }
+      ],
+      recommendations: [
+        {
+          rule_type: 'GK_HEIGHT',
+          severity: 'red',
+          confidence: 1.0,
+          message: '守門員 Oliver Kahn 身高 188cm，低於建議的 190cm。',
+          target_base_card_id: 'gk_kahn'
+        }
+      ],
+      unmatched_players: [
+        { raw_name: 'Unrecognized Player A', position: 'CAM', current_ovr: 115 },
+        { raw_name: 'New Card Player B', position: 'RB', current_ovr: 118 }
+      ]
+    };
+
+    const INITIAL_STATUS = 'ready';
+
+    function computeAverageOvr(players) {
+      if (!players.length) return '--';
+      const sum = players.reduce((acc, p) => acc + p.ovr, 0);
+      return Math.round(sum / players.length).toString();
+    }
+
+    function groupPlayersByBaseCardId(players) {
+      return players.reduce((acc, p) => {
+        acc[p.base_card_id] = p;
+        return acc;
+      }, {});
+    }
+
+    function App() {
+      const [analysisStatus, setAnalysisStatus] = useState(INITIAL_STATUS);
+      const [analysisResult, setAnalysisResult] = useState(null);
+      const [errorState, setErrorState] = useState(null);
+      const [jsonInput, setJsonInput] = useState('');
+
+      const logStatusTransition = useCallback((from, to, requestType) => {
+        console.log('[analysisStatus] transition', { from, to, requestType });
+      }, []);
+
+      const applyAnalysisResult = useCallback(
+        (result, requestType) => {
+          console.log('[analysis] applyAnalysisResult', {
+            requestType,
+            status: result.status,
+            processed_count: result.processed_count
+          });
+          console.log('[debug] parsed JSON keys', Object.keys(result));
+
+          setErrorState(null);
+          setAnalysisResult(result);
+          setAnalysisStatus((prev) => {
+            const next = 'done';
+            logStatusTransition(prev, next, requestType);
+            return next;
+          });
+        },
+        [logStatusTransition]
+      );
+
+      const handleRunDemo = () => {
+        const requestType = 'demo';
+        console.log('[request]', {
+          requestType,
+          function: 'handleRunDemo',
+          contentType: 'application/json',
+          hasImage: false
+        });
+
+        setErrorState(null);
+        setAnalysisStatus((prev) => {
+          const next = 'running';
+          logStatusTransition(prev, next, requestType);
+          return next;
+        });
+
+        // Demo 路徑：永遠使用本地 MOCK，不打 API，不進 error
+        try {
+          // 模擬短暫延遲（可選）
+          setTimeout(() => {
+            applyAnalysisResult(MOCK_ANALYSIS_RESULT, requestType);
+          }, 100);
+        } catch (err) {
+          // 即使真的出錯，也強制 fallback 到本地 MOCK，保持 done
+          console.error('[demo] unexpected error, falling back to MOCK', err);
+          applyAnalysisResult(MOCK_ANALYSIS_RESULT, requestType);
+        }
+      };
+
+      const handleApplyJson = () => {
+        const requestType = 'pasted_json';
+        console.log('[request]', {
+          requestType,
+          function: 'handleApplyJson',
+          contentType: 'application/json',
+          hasImage: false
+        });
+
+        setErrorState(null);
+        setAnalysisStatus((prev) => {
+          const next = 'running';
+          logStatusTransition(prev, next, requestType);
+          return next;
+        });
+
+        try {
+          const parsedUnknown = JSON.parse(jsonInput);
+          console.log('[debug] parsed JSON keys', Object.keys(parsedUnknown));
+
+          const parsed = parsedUnknown;
+
+          // 結構驗證（最小）
+          if (!parsed || typeof parsed !== 'object') {
+            throw new Error('Invalid JSON: not an object');
+          }
+          if (!('status' in parsed)) {
+            throw new Error('Invalid structure: missing "status"');
+          }
+          if (!Array.isArray(parsed.matched_players)) {
+            throw new Error('Invalid structure: "matched_players" must be an array');
+          }
+          if (!Array.isArray(parsed.recommendations)) {
+            throw new Error('Invalid structure: "recommendations" must be an array');
+          }
+          if (!Array.isArray(parsed.unmatched_players)) {
+            throw new Error('Invalid structure: "unmatched_players" must be an array');
+          }
+
+          applyAnalysisResult(parsed, requestType);
+        } catch (err) {
+          const message =
+            err instanceof Error ? err.message : typeof err === 'string' ? err : 'Unknown parse error';
+
+          console.error('[pasted_json] error', err);
+
+          const statusFromPayload =
+            (() => {
+              try {
+                const maybe = JSON.parse(jsonInput);
+                return typeof maybe.status === 'string' ? maybe.status : undefined;
+              } catch {
+                return undefined;
+              }
+            })();
+
+          const errorMessageFromPayload =
+            (() => {
+              try {
+                const maybe = JSON.parse(jsonInput);
+                return typeof maybe.error_message === 'string' ? maybe.error_message : undefined;
+              } catch {
+                return undefined;
+              }
+            })();
+
+          setErrorState({
+            message,
+            statusFromPayload,
+            errorMessageFromPayload
+          });
+
+          setAnalysisStatus((prev) => {
+            const next = 'error';
+            logStatusTransition(prev, next, requestType);
+            return next;
+          });
+        }
+      };
+
+      const avgOvrDisplay = useMemo(() => {
+        if (analysisStatus !== 'done' || !analysisResult) return '--';
+        return computeAverageOvr(analysisResult.matched_players);
+      }, [analysisStatus, analysisResult]);
+
+      const playersByBaseCardId = useMemo(
+        () => (analysisResult ? groupPlayersByBaseCardId(analysisResult.matched_players) : {}),
+        [analysisResult]
+      );
+
+      const isRunning = analysisStatus === 'running';
+      const isDone = analysisStatus === 'done';
+
+      const renderPitchCircle = (label, baseCardId, fallbackPosition) => {
+        let displayName = label;
+        let displayPosition = fallbackPosition ?? '';
+        let displayOvr = '--';
+
+        if (isDone && baseCardId && playersByBaseCardId[baseCardId]) {
+          const p = playersByBaseCardId[baseCardId];
+          displayName = p.name;
+          displayPosition = p.position;
+          displayOvr = p.ovr;
+        }
+
+        return (
+          <div className="pitch-circle" key={label}>
+            <div className="pitch-circle-name">{displayName}</div>
+            <div className="pitch-circle-pos">{displayPosition}</div>
+            <div className="pitch-circle-ovr">{displayOvr}</div>
+          </div>
+        );
+      };
+
+      const recommendationsToShow =
+        analysisStatus === 'done' && analysisResult ? analysisResult.recommendations : [];
+
+      const unmatchedToShow =
+        analysisStatus === 'done' && analysisResult ? analysisResult.unmatched_players : [];
+
+      return (
+        <div className="app-shell">
+          <header className="app-header">
+            <div>
+              <div className="app-title">FC Mobile 戰情室 · Sprint 1 MVP</div>
+              <div className="app-subtitle">
+                Pipeline: UI → JSON → Pitch OVR / AVG / GK_HEIGHT / Unmatched（無 OCR、無外部球員庫）
+              </div>
+            </div>
+          </header>
+
+          <section className="card">
+            <div className="card-header">
+              <div className="card-title">控制面板</div>
+              <span className={`badge-status badge-status-${analysisStatus}`}>status: {analysisStatus}</span>
+            </div>
+            <div className="controls-row">
+              <button type="button" className="btn btn-primary" onClick={handleRunDemo} disabled={isRunning}>
+                開始分析 Demo
+              </button>
+            </div>
+            <div style={{ marginTop: 12 }} className="section-stack">
+              <div className="card-title" style={{ fontSize: '0.85rem' }}>
+                LLM JSON（貼上固定 analysis JSON）
+              </div>
+              <textarea
+                className="textarea"
+                placeholder="貼上符合 contract 的 JSON（status/matched_players/recommendations/unmatched_players）"
+                value={jsonInput}
+                onChange={(e) => setJsonInput(e.target.value)}
+              />
+              <div className="controls-row" style={{ justifyContent: 'space-between' }}>
+                <div className="helper-text">
+                  結構驗證：只檢查欄位存在，不檢查戰術品質。錯誤時會進入 error 狀態並顯示錯誤訊息。
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleApplyJson}
+                  disabled={isRunning || !jsonInput.trim()}
+                >
+                  套用 JSON
+                </button>
+              </div>
+            </div>
+            {isRunning && <div className="loading-text">分析中…</div>}
+          </section>
+
+          {errorState && (
+            <section className="error-panel">
+              <div className="error-title">發生錯誤（analysisStatus = error）</div>
+              <div>error.message: {errorState.message}</div>
+              {errorState.statusFromPayload && <div>status: {errorState.statusFromPayload}</div>}
+              {errorState.errorMessageFromPayload && (
+                <div>error_message: {errorState.errorMessageFromPayload}</div>
+              )}
+            </section>
+          )}
+
+          <main className="layout-main">
+            <section className="card">
+              <div className="card-header">
+                <div className="card-title">Pitch 視圖 · OVR</div>
+              </div>
+              <div className="pitch">
+                <div className="pitch-grid">
+                  {renderPitchCircle('GK', 'gk_kahn', 'GK')}
+                  {renderPitchCircle('LB', 'lb_carlos', 'LB')}
+                  {renderPitchCircle('CB L', 'cb_Thuram', 'CB')}
+                  {renderPitchCircle('CB R', 'cb_lucio', 'CB')}
+                  {renderPitchCircle('RB', 'rb_zambrotta', 'RB')}
+                  {renderPitchCircle('CDM', 'cdm_rice', 'CDM')}
+                  {renderPitchCircle('CM L', 'cm_vieira', 'CM')}
+                  {renderPitchCircle('CM R', 'cm_gerrard', 'CM')}
+                  {renderPitchCircle('LW', 'lw_mbappe', 'LW')}
+                  {renderPitchCircle('ST', 'st_r9', 'ST')}
+                  {renderPitchCircle('RW', 'rw_jairzinho', 'RW')}
+                </div>
+                <div className="metrics-row">
+                  <div className="metric-pill">
+                    <span className="metric-pill-label">AVG OVR</span>
+                    <span className="metric-pill-value">{avgOvrDisplay}</span>
+                  </div>
+                  <div className="metric-pill">
+                    <span className="metric-pill-label">Players</span>
+                    <span className="metric-pill-value">
+                      {isDone && analysisResult ? analysisResult.matched_players.length : '--'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section className="card">
+              <div className="card-header">
+                <div className="card-title">Scout Report / 分析結果</div>
+              </div>
+              {analysisStatus !== 'done' && (
+                <div className="empty-state">請按「開始分析 Demo」或貼上 JSON 後按「套用 JSON」。</div>
+              )}
+
+              {analysisStatus === 'done' && analysisResult && (
+                <div className="section-stack">
+                  <div>
+                    <div className="card-title" style={{ fontSize: '0.85rem', marginBottom: 6 }}>
+                      Recommendations
+                    </div>
+                    {recommendationsToShow.length === 0 ? (
+                      <div className="empty-state">此陣容目前沒有觸發任何規則。</div>
+                    ) : (
+                      <div className="section-stack">
+                        {recommendationsToShow.map((rec) => (
+                          <div
+                            key={`${rec.rule_type}-${rec.message}`}
+                            className="recommendation-item"
+                            style={{
+                              background:
+                                rec.severity === 'red'
+                                  ? 'rgba(127, 29, 29, 0.9)'
+                                  : 'rgba(161, 98, 7, 0.8)',
+                              border:
+                                rec.severity === 'red'
+                                  ? '1px solid rgba(248, 113, 113, 0.9)'
+                                  : '1px solid rgba(234, 179, 8, 0.9)'
+                            }}
+                          >
+                            <div>{rec.message}</div>
+                            <div className="recommendation-tag-row">
+                              <span className={`chip ${rec.severity === 'red' ? 'chip-red' : 'chip-yellow'}`}>
+                                {rec.rule_type}
+                              </span>
+                              <span className="chip">severity: {rec.severity}</span>
+                              <span className="chip">confidence: {rec.confidence}</span>
+                              {rec.target_base_card_id && (
+                                <span className="chip">target: {rec.target_base_card_id}</span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <div className="card-title" style={{ fontSize: '0.85rem', marginBottom: 6 }}>
+                      Unmatched Players
+                    </div>
+                    {unmatchedToShow.length === 0 ? (
+                      <div className="empty-state">沒有 unmatched players。</div>
+                    ) : (
+                      <div style={{ overflowX: 'auto' }}>
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>Raw Name</th>
+                              <th>Position</th>
+                              <th>Current OVR</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {unmatchedToShow.map((p) => (
+                              <tr key={`${p.raw_name}-${p.position}`}>
+                                <td>{p.raw_name}</td>
+                                <td>{p.position}</td>
+                                <td>{p.current_ovr}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </section>
+          </main>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
