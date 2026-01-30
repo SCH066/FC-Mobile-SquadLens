@@ -1,7 +1,7 @@
-import type { AnalysisResult } from './types';
+import type { PitchAnalysisResult } from './types';
 
-// 固定 Demo 用 MOCK，符合 Sprint 1 contract
-export const MOCK_ANALYSIS_RESULT: AnalysisResult = {
+// 固定 Demo 用 MOCK，符合 Pitch 視圖 contract
+export const MOCK_ANALYSIS_RESULT: PitchAnalysisResult = {
   status: 'ok',
   processed_count: 11,
   matched_players: [

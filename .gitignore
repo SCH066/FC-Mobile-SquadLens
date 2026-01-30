@@ -1,32 +1,41 @@
-# Dependencies
+# 依賴
 node_modules/
+.pnpm-store/
 package-lock.json
 yarn.lock
 pnpm-lock.yaml
 
-# Build outputs
+# 建置輸出
 dist/
+build/
 dist-ssr/
 *.local
 
-# Environment variables
+# 環境變數
 .env
 .env.local
+.env.*.local
 .env.production.local
 .env.development.local
 
-# Editor directories and files
+# IDE
 .vscode/*
 !.vscode/extensions.json
-.idea
-.DS_Store
+!.vscode/settings.json
+.idea/
 *.suo
 *.ntvs*
 *.njsproj
 *.sln
-*.sw?
+*.swp
+*.swo
+*~
 
-# Logs
+# OS
+.DS_Store
+Thumbs.db
+
+# 日誌
 logs
 *.log
 npm-debug.log*
@@ -35,6 +44,13 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-# OS files
-.DS_Store
-Thumbs.db
+# 測試
+coverage/
+
+# 臨時
+.cache/
+.temp/
+.tmp/
+
+# 內部開發文檔 (可選)
+STRUCTURE.md

@@ -1,388 +1,238 @@
-import React, { useCallback, useMemo, useState } from 'react';
-import type { AnalysisResult, AnalysisStatus, MatchedPlayer, Recommendation, UnmatchedPlayer } from './types';
-import { MOCK_ANALYSIS_RESULT } from './mockAnalysisResult';
-
-type RequestType = 'demo' | 'pasted_json' | 'upload';
-
-interface AnalysisErrorState {
-  message: string;
-  statusFromPayload?: string;
-  errorMessageFromPayload?: string;
-}
-
-const INITIAL_STATUS: AnalysisStatus = 'ready';
-
-function computeAverageOvr(players: MatchedPlayer[]): string {
-  if (!players.length) return '--';
-  const sum = players.reduce((acc, p) => acc + p.ovr, 0);
-  return Math.round(sum / players.length).toString();
-}
-
-function groupPlayersByBaseCardId(players: MatchedPlayer[]): Record<string, MatchedPlayer> {
-  return players.reduce<Record<string, MatchedPlayer>>((acc, p) => {
-    acc[p.base_card_id] = p;
-    return acc;
-  }, {});
-}
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type { AnalysisResult } from './types';
+import { MOCK_TACTICAL_ANALYSIS } from './mockData';
+import { ImageUpload } from './components/ImageUpload';
+import { APIConfig, loadFromStorage } from './components/APIConfig';
+import type { APIConfigState } from './components/APIConfig';
+import { ModeSelector } from './components/ModeSelector';
+import { AnalysisView } from './components/AnalysisView';
+import { LoadingState } from './components/LoadingState';
+import { UsageDebug } from './components/UsageDebug';
+import { analyzeScreenshot } from './services/aiService';
+import {
+  incrementUsage,
+  setTodayUsageToLimit,
+  getKeyFingerprint,
+} from './utils/usageTracker';
+import { validateAPIKey } from './utils/apiValidator';
 
 const App: React.FC = () => {
-  const [analysisStatus, setAnalysisStatus] = useState<AnalysisStatus>(INITIAL_STATUS);
-  const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null);
-  const [errorState, setErrorState] = useState<AnalysisErrorState | null>(null);
-  const [jsonInput, setJsonInput] = useState('');
+  const [squadLensStatus, setSquadLensStatus] = useState<'idle' | 'ready' | 'running' | 'done' | 'error'>('idle');
+  const [squadLensResult, setSquadLensResult] = useState<AnalysisResult | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [squadLensError, setSquadLensError] = useState<string | null>(null);
+  /** 畫面上目前的 API 設定（含未儲存的輸入），避免「貼新 Key 未儲存卻仍用舊 Key」 */
+  const [apiConfigState, setApiConfigState] = useState<APIConfigState | null>(null);
+  /** 分析完成後短暫冷卻，避免連點燒 API */
+  const [analysisCooldownUntil, setAnalysisCooldownUntil] = useState(0);
+  /** 是否顯示 API 設定（分析成功後自動隱藏） */
+  const [showAPIConfig, setShowAPIConfig] = useState(true);
+  const cooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const logStatusTransition = useCallback((from: AnalysisStatus, to: AnalysisStatus, requestType: RequestType) => {
-    // Debug: analysisStatus transitions
-    console.log('[analysisStatus] transition', { from, to, requestType });
+  useEffect(() => {
+    return () => {
+      if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
+    };
   }, []);
 
-  const applyAnalysisResult = useCallback(
-    (result: AnalysisResult, requestType: RequestType) => {
-      console.log('[analysis] applyAnalysisResult', {
-        requestType,
-        status: result.status,
-        processed_count: result.processed_count
-      });
-      console.log('[debug] parsed JSON keys', Object.keys(result));
+  useEffect(() => {
+    setApiConfigState(loadFromStorage());
+  }, []);
 
-      setErrorState(null);
-      setAnalysisResult(result);
-      setAnalysisStatus((prev) => {
-        const next: AnalysisStatus = 'done';
-        logStatusTransition(prev, next, requestType);
-        return next;
-      });
-    },
-    [logStatusTransition]
-  );
-
-  const handleRunDemo = () => {
-    const requestType: RequestType = 'demo';
-    console.log('[request]', {
-      requestType,
-      function: 'handleRunDemo',
-      contentType: 'application/json',
-      hasImage: false
-    });
-
-    setErrorState(null);
-    setAnalysisStatus((prev) => {
-      const next: AnalysisStatus = 'running';
-      logStatusTransition(prev, next, requestType);
-      return next;
-    });
-
-    // Demo 路徑：永遠使用本地 MOCK，不打 API，不進 error
-    try {
-      applyAnalysisResult(MOCK_ANALYSIS_RESULT, requestType);
-    } catch (err) {
-      // 即使真的出錯，也強制 fallback 到本地 MOCK，保持 done
-      console.error('[demo] unexpected error, falling back to MOCK', err);
-      applyAnalysisResult(MOCK_ANALYSIS_RESULT, requestType);
+  const handleStartAnalysisSquadLens = useCallback(async () => {
+    // 優先使用畫面上的設定（含剛貼上未儲存的 Key），否則用 localStorage
+    const config = (apiConfigState?.apiKey?.trim() ? apiConfigState : loadFromStorage()) as APIConfigState;
+    if (!selectedFile) {
+      setSquadLensError('請先上傳截圖');
+      return;
     }
-  };
+    if (!config.apiKey?.trim()) {
+      setSquadLensError('請先在 API 設定中輸入 API Key');
+      return;
+    }
+    setSquadLensError(null);
+    setSquadLensStatus('running');
 
-  const handleApplyJson = () => {
-    const requestType: RequestType = 'pasted_json';
-    console.log('[request]', {
-      requestType,
-      function: 'handleApplyJson',
-      contentType: 'application/json',
-      hasImage: false
-    });
-
-    setErrorState(null);
-    setAnalysisStatus((prev) => {
-      const next: AnalysisStatus = 'running';
-      logStatusTransition(prev, next, requestType);
-      return next;
-    });
+    // 1. 先驗證 API Key 是否正確／已開通，通過才往下分析
+    const validation = await validateAPIKey(config.provider, config.apiKey.trim());
+    if (!validation.valid) {
+      setSquadLensError(
+        validation.error ||
+          'API Key 驗證未通過，請在 API 設定中重新輸入並點擊「驗證」'
+      );
+      setSquadLensStatus('error');
+      return;
+    }
 
     try {
-      const parsedUnknown = JSON.parse(jsonInput);
-      console.log('[debug] parsed JSON keys', Object.keys(parsedUnknown as Record<string, unknown>));
-
-      const parsed = parsedUnknown as AnalysisResult;
-
-      // 結構驗證（最小）
-      if (!parsed || typeof parsed !== 'object') {
-        throw new Error('Invalid JSON: not an object');
-      }
-      if (!('status' in parsed)) {
-        throw new Error('Invalid structure: missing "status"');
-      }
-      if (!Array.isArray(parsed.matched_players)) {
-        throw new Error('Invalid structure: "matched_players" must be an array');
-      }
-      if (!Array.isArray(parsed.recommendations)) {
-        throw new Error('Invalid structure: "recommendations" must be an array');
-      }
-      if (!Array.isArray(parsed.unmatched_players)) {
-        throw new Error('Invalid structure: "unmatched_players" must be an array');
-      }
-
-      applyAnalysisResult(parsed, requestType);
+      console.log('🚀 開始分析...');
+      const result = await analyzeScreenshot({
+        image: selectedFile,
+        apiKey: config.apiKey.trim(),
+        provider: config.provider,
+        mode: 'tactical',
+      });
+      // ✅ 只有在成功後才計數!
+      incrementUsage(config.provider, getKeyFingerprint(config.apiKey));
+      console.log('✅ 分析成功，使用量 +1');
+      setSquadLensResult(result);
+      setSquadLensStatus('done');
+      // ✅ 分析成功後自動隱藏 API 設定
+      setShowAPIConfig(false);
+      // 完成後 2 秒內禁止再按，避免連點燒 API
+      const until = Date.now() + 2000;
+      setAnalysisCooldownUntil(until);
+      if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
+      cooldownTimerRef.current = setTimeout(() => setAnalysisCooldownUntil(0), 2000);
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : typeof err === 'string' ? err : 'Unknown parse error';
-
-      console.error('[pasted_json] error', err);
-
-      const statusFromPayload =
-        ((): string | undefined => {
-          try {
-            const maybe = JSON.parse(jsonInput) as { status?: string };
-            return typeof maybe.status === 'string' ? maybe.status : undefined;
-          } catch {
-            return undefined;
-          }
-        })();
-
-      const errorMessageFromPayload =
-        ((): string | undefined => {
-          try {
-            const maybe = JSON.parse(jsonInput) as { error_message?: string };
-            return typeof maybe.error_message === 'string' ? maybe.error_message : undefined;
-          } catch {
-            return undefined;
-          }
-        })();
-
-      setErrorState({
+      const message = err instanceof Error ? err.message : '分析失敗';
+      console.error('❌ 分析失敗:', {
+        error: err,
         message,
-        statusFromPayload,
-        errorMessageFromPayload
+        provider: config.provider,
+        timestamp: new Date().toISOString(),
       });
+      // ❌ 失敗不計數!
+      
+      // 更精確的配額錯誤判斷：只有明確提到配額/額度用完才視為配額錯誤
+      const isQuotaError =
+        config.provider === 'gemini' &&
+        (message.includes('免費配額已用完') ||
+          message.includes('配額已用完') ||
+          message.includes('quota') ||
+          message.includes('resource_exhausted'));
 
-      setAnalysisStatus((prev) => {
-        const next: AnalysisStatus = 'error';
-        logStatusTransition(prev, next, requestType);
-        return next;
-      });
+      if (isQuotaError) {
+        console.warn('⚠️ 檢測到配額錯誤，同步計數器至上限');
+        setTodayUsageToLimit(config.provider, getKeyFingerprint(config.apiKey));
+        setSquadLensError(
+          '今日免費額度已用完，以下為 Demo 資料供參考。明天 00:00 重置或可換其他 Key。'
+        );
+        setSquadLensResult({ ...MOCK_TACTICAL_ANALYSIS, timestamp: Date.now() });
+        setSquadLensStatus('done');
+        const until = Date.now() + 2000;
+        setAnalysisCooldownUntil(until);
+        if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
+        cooldownTimerRef.current = setTimeout(() => setAnalysisCooldownUntil(0), 2000);
+      } else {
+        // 其他錯誤（網路、格式等）不影響配額計數
+        console.log('ℹ️ 非配額錯誤，配額計數不受影響');
+        setSquadLensError(message);
+        setSquadLensStatus('error');
+      }
     }
-  };
+  }, [selectedFile, apiConfigState]);
 
-  const avgOvrDisplay = useMemo(() => {
-    if (analysisStatus !== 'done' || !analysisResult) return '--';
-    return computeAverageOvr(analysisResult.matched_players);
-  }, [analysisStatus, analysisResult]);
-
-  const playersByBaseCardId = useMemo(
-    () => (analysisResult ? groupPlayersByBaseCardId(analysisResult.matched_players) : {}),
-    [analysisResult]
-  );
-
-  const isRunning = analysisStatus === 'running';
-  const isDone = analysisStatus === 'done';
-
-  const renderPitchCircle = (label: string, baseCardId?: string, fallbackPosition?: string) => {
-    let displayName = label;
-    let displayPosition = fallbackPosition ?? '';
-    let displayOvr: string | number = '--';
-
-    if (isDone && baseCardId && playersByBaseCardId[baseCardId]) {
-      const p = playersByBaseCardId[baseCardId];
-      displayName = p.name;
-      displayPosition = p.position;
-      displayOvr = p.ovr;
-    }
-
-    return (
-      <div className="pitch-circle" key={label}>
-        <div className="pitch-circle-name">{displayName}</div>
-        <div className="pitch-circle-pos">{displayPosition}</div>
-        <div className="pitch-circle-ovr">{displayOvr}</div>
-      </div>
-    );
-  };
-
-  const recommendationsToShow: Recommendation[] =
-    analysisStatus === 'done' && analysisResult ? analysisResult.recommendations : [];
-
-  const unmatchedToShow: UnmatchedPlayer[] =
-    analysisStatus === 'done' && analysisResult ? analysisResult.unmatched_players : [];
+  const handleDemoSquadLens = useCallback(() => {
+    console.log('🎬 使用 Demo 資料 (不計入使用量)');
+    setSquadLensError(null);
+    setSquadLensStatus('running');
+    setSquadLensResult({ ...MOCK_TACTICAL_ANALYSIS, timestamp: Date.now() });
+    setSquadLensStatus('done');
+    console.log('✅ Demo 完成 (未消耗配額)');
+    // ❌ Demo 模式不調用 incrementUsage!
+  }, []);
 
   return (
     <div className="app-shell">
       <header className="app-header">
         <div>
-          <div className="app-title">FC Mobile 戰情室 · Sprint 1 MVP</div>
+          <div className="app-title">FC Mobile SquadLens</div>
           <div className="app-subtitle">
-            Pipeline: UI → JSON → Pitch OVR / AVG / GK_HEIGHT / Unmatched（無 OCR、無外部球員庫）
+            上傳截圖 → AI 分析 → 戰術建議與陣容調整
           </div>
         </div>
       </header>
 
+      {/* SquadLens 流程：上傳、API、模式、分析結果 */}
       <section className="card">
         <div className="card-header">
-          <div className="card-title">控制面板</div>
-          <span className={`badge-status badge-status-${analysisStatus}`}>status: {analysisStatus}</span>
+          <div className="card-title">SquadLens 分析</div>
+          <span className={`badge-status badge-status-${squadLensStatus}`}>
+            {squadLensStatus}
+          </span>
         </div>
-        <div className="controls-row">
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={handleRunDemo}
-            disabled={isRunning}
-          >
-            開始分析 Demo
-          </button>
-        </div>
-        <div style={{ marginTop: 12 }} className="section-stack">
-          <div className="card-title" style={{ fontSize: '0.85rem' }}>
-            LLM JSON（貼上固定 analysis JSON）
-          </div>
-          <textarea
-            className="textarea"
-            placeholder="貼上符合 contract 的 JSON（status/matched_players/recommendations/unmatched_players）"
-            value={jsonInput}
-            onChange={(e) => setJsonInput(e.target.value)}
-          />
-          <div className="controls-row" style={{ justifyContent: 'space-between' }}>
-            <div className="helper-text">
-              結構驗證：只檢查欄位存在，不檢查戰術品質。錯誤時會進入 error 狀態並顯示錯誤訊息。
+        <div
+          className={`grid gap-4 transition-all duration-300 ${
+            squadLensStatus === 'done'
+              ? 'grid-cols-1 lg:grid-cols-[400px_1fr]'
+              : 'grid-cols-1 lg:grid-cols-2'
+          }`}
+        >
+          <div className="space-y-4">
+            <ImageUpload
+              onFileSelect={(file) => {
+                setSelectedFile(file);
+                setSquadLensError(null);
+                if (squadLensStatus === 'idle') setSquadLensStatus('ready');
+              }}
+              onClear={() => {
+                setSelectedFile(null);
+                setSquadLensError(null);
+              }}
+            />
+            {/* API 設定 - 可選擇性顯示 */}
+            {(showAPIConfig || !apiConfigState?.apiKey?.trim()) && (
+              <APIConfig onConfigChange={setApiConfigState} />
+            )}
+            {/* 如果已隱藏，提供小按鈕重新打開 */}
+            {!showAPIConfig && apiConfigState?.apiKey?.trim() && (
+              <button
+                type="button"
+                onClick={() => setShowAPIConfig(true)}
+                className="w-full py-2 px-4 text-sm text-slate-400 hover:text-slate-300 border border-slate-600 hover:border-slate-500 rounded-lg transition-colors"
+              >
+                ⚙️ 變更 AI 設定
+              </button>
+            )}
+            <ModeSelector />
+            <div className="flex flex-wrap gap-2 items-center">
+              <button
+                type="button"
+                className="rounded-lg bg-ea-blue px-4 py-2 text-sm font-medium text-white transition hover:bg-ea-blue/90 disabled:opacity-50 disabled:cursor-not-allowed"
+                onClick={handleStartAnalysisSquadLens}
+                disabled={
+                  squadLensStatus === 'running' || Date.now() < analysisCooldownUntil
+                }
+              >
+                {Date.now() < analysisCooldownUntil ? '冷卻中…' : '開始分析'}
+              </button>
+              <span className="text-xs text-slate-500">
+                每次分析消耗 1 次額度 · 建議先用「使用 Demo 資料」試跑
+              </span>
+              <button
+                type="button"
+                className="rounded-lg border border-slate-600 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-300 transition hover:bg-slate-700 disabled:opacity-50"
+                onClick={handleDemoSquadLens}
+                disabled={squadLensStatus === 'running'}
+              >
+                使用 Demo 資料
+              </button>
             </div>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={handleApplyJson}
-              disabled={isRunning || !jsonInput.trim()}
-            >
-              套用 JSON
-            </button>
+            {squadLensError && (
+              <div className="rounded-lg border border-red-500/50 bg-red-950/30 px-3 py-2 text-sm text-red-200" role="alert">
+                {squadLensError}
+              </div>
+            )}
+          </div>
+          <div>
+            {squadLensStatus === 'running' && <LoadingState />}
+            {squadLensStatus === 'done' && squadLensResult && (
+              <AnalysisView result={squadLensResult} />
+            )}
+            {squadLensStatus === 'idle' && (
+              <p className="text-sm text-slate-500">上傳陣容截圖後點擊「開始分析」或「使用 Demo 資料」。</p>
+            )}
+            {squadLensStatus === 'ready' && !squadLensResult && (
+              <p className="text-sm text-slate-500">已選擇截圖，請點擊「開始分析」或「使用 Demo 資料」。</p>
+            )}
+            {squadLensStatus === 'error' && !squadLensResult && (
+              <p className="text-sm text-slate-500">分析失敗，請檢查 API Key 或重試。</p>
+            )}
           </div>
         </div>
-        {isRunning && <div className="loading-text">分析中…</div>}
       </section>
-
-      {errorState && (
-        <section className="error-panel">
-          <div className="error-title">發生錯誤（analysisStatus = error）</div>
-          <div>error.message: {errorState.message}</div>
-          {errorState.statusFromPayload && <div>status: {errorState.statusFromPayload}</div>}
-          {errorState.errorMessageFromPayload && (
-            <div>error_message: {errorState.errorMessageFromPayload}</div>
-          )}
-        </section>
-      )}
-
-      <main className="layout-main">
-        <section className="card">
-          <div className="card-header">
-            <div className="card-title">Pitch 視圖 · OVR</div>
-          </div>
-          <div className="pitch">
-            <div className="pitch-grid">
-              {renderPitchCircle('GK', 'gk_kahn', 'GK')}
-              {renderPitchCircle('LB', 'lb_carlos', 'LB')}
-              {renderPitchCircle('CB L', 'cb_Thuram', 'CB')}
-              {renderPitchCircle('CB R', 'cb_lucio', 'CB')}
-              {renderPitchCircle('RB', 'rb_zambrotta', 'RB')}
-              {renderPitchCircle('CDM', 'cdm_rice', 'CDM')}
-              {renderPitchCircle('CM L', 'cm_vieira', 'CM')}
-              {renderPitchCircle('CM R', 'cm_gerrard', 'CM')}
-              {renderPitchCircle('LW', 'lw_mbappe', 'LW')}
-              {renderPitchCircle('ST', 'st_r9', 'ST')}
-              {renderPitchCircle('RW', 'rw_jairzinho', 'RW')}
-            </div>
-            <div className="metrics-row">
-              <div className="metric-pill">
-                <span className="metric-pill-label">AVG OVR</span>
-                <span className="metric-pill-value">{avgOvrDisplay}</span>
-              </div>
-              <div className="metric-pill">
-                <span className="metric-pill-label">Players</span>
-                <span className="metric-pill-value">
-                  {isDone && analysisResult ? analysisResult.matched_players.length : '--'}
-                </span>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section className="card">
-          <div className="card-header">
-            <div className="card-title">Scout Report / 分析結果</div>
-          </div>
-          {analysisStatus !== 'done' && (
-            <div className="empty-state">請按「開始分析 Demo」或貼上 JSON 後按「套用 JSON」。</div>
-          )}
-
-          {analysisStatus === 'done' && analysisResult && (
-            <div className="section-stack">
-              <div>
-                <div className="card-title" style={{ fontSize: '0.85rem', marginBottom: 6 }}>
-                  Recommendations
-                </div>
-                {recommendationsToShow.length === 0 ? (
-                  <div className="empty-state">此陣容目前沒有觸發任何規則。</div>
-                ) : (
-                  <div className="section-stack">
-                    {recommendationsToShow.map((rec) => (
-                      <div
-                        key={`${rec.rule_type}-${rec.message}`}
-                        className="recommendation-item"
-                        style={{
-                          background:
-                            rec.severity === 'red'
-                              ? 'rgba(127, 29, 29, 0.9)'
-                              : 'rgba(161, 98, 7, 0.8)',
-                          border:
-                            rec.severity === 'red'
-                              ? '1px solid rgba(248, 113, 113, 0.9)'
-                              : '1px solid rgba(234, 179, 8, 0.9)'
-                        }}
-                      >
-                        <div>{rec.message}</div>
-                        <div className="recommendation-tag-row">
-                          <span className={`chip ${rec.severity === 'red' ? 'chip-red' : 'chip-yellow'}`}>
-                            {rec.rule_type}
-                          </span>
-                          <span className="chip">severity: {rec.severity}</span>
-                          <span className="chip">confidence: {rec.confidence}</span>
-                          {rec.target_base_card_id && (
-                            <span className="chip">target: {rec.target_base_card_id}</span>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <div className="card-title" style={{ fontSize: '0.85rem', marginBottom: 6 }}>
-                  Unmatched Players
-                </div>
-                {unmatchedToShow.length === 0 ? (
-                  <div className="empty-state">沒有 unmatched players。</div>
-                ) : (
-                  <div style={{ overflowX: 'auto' }}>
-                    <table className="table">
-                      <thead>
-                        <tr>
-                          <th>Raw Name</th>
-                          <th>Position</th>
-                          <th>Current OVR</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {unmatchedToShow.map((p) => (
-                          <tr key={`${p.raw_name}-${p.position}`}>
-                            <td>{p.raw_name}</td>
-                            <td>{p.position}</td>
-                            <td>{p.current_ovr}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </section>
-      </main>
+      <UsageDebug />
     </div>
   );
 };
