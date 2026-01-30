@@ -1,8 +1,9 @@
 {
   "name": "fc-mobile-squadlens",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "FC Mobile 26 AI 戰術分析師 - 上傳截圖獲得戰術建議",
   "private": true,
+  "type": "module",
   "author": "SCH",
   "license": "MIT",
   "repository": {
@@ -17,12 +18,13 @@
     "claude"
   ],
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=18.0.0",
+    "npm": ">=9.0.0"
   },
   "scripts": {
-    "dev": "npx vite",
-    "build": "tsc --noEmit && npx vite build",
-    "preview": "npx vite preview",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0"
   },
   "dependencies": {

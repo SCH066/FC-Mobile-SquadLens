@@ -6,6 +6,21 @@
 
 將「上傳球員截圖 → AI 分析 → 獲得戰術建議」的手動流程，打造成友善的網頁應用。玩家可以接上自己的 AI API（Claude / OpenAI / Gemini）、上傳遊戲截圖、獲得戰術分析與建議，無需每次都手動複製貼上 prompt。
 
+## 🚀 線上 Demo
+
+👉 **[立即試用 SquadLens](https://fc-mobile-squadlens.zeabur.app)**
+
+完全免費使用！只需要：
+1. 申請 Google Gemini API Key（免費，5 分鐘）
+2. 上傳你的 FC Mobile 截圖
+3. 獲得專業戰術分析！
+
+## 🌐 部署狀態
+
+[![Zeabur Deploy](https://zeabur.com/deployed-on-zeabur-dark.svg)](https://zeabur.com)
+
+部署平台: [Zeabur](https://zeabur.com)
+
 ## 功能特色
 
 - **戰術健檢模式**：上傳球隊陣容截圖，取得現狀診斷、戰術板調校與轉會建議
